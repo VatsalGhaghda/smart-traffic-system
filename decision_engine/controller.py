@@ -94,7 +94,21 @@ class DecisionController:
 
         # 3. Emergency check — takes absolute priority
         lane_metrics = frame_metrics.lane_metrics
-        emergency_cmd = self._emergency.check_and_handle(lane_metrics, self.junction_id)
+
+        # ── CRITICAL FIX: filter to this junction's own lanes only ────
+        # Without this filter, the scorer may select a lane from a different
+        # junction, causing set_lane_green() to receive an unknown lane_id
+        # and log the "Unknown lane" error.
+        own_lane_metrics = {
+            lid: lm for lid, lm in lane_metrics.items()
+            if lid in self.lane_ids
+        }
+        own_waiting_times = {
+            lid: wt for lid, wt in waiting_times.items()
+            if lid in self.lane_ids
+        }
+
+        emergency_cmd = self._emergency.check_and_handle(own_lane_metrics, self.junction_id)
         if emergency_cmd:
             self._signal_ctrl.force_green(emergency_cmd.lane_id, emergency_cmd.duration_seconds)
             self._log_command(emergency_cmd)
@@ -104,8 +118,8 @@ class DecisionController:
         weather: WeatherData = self._weather.get_weather()
 
         # 5. Compute priority scores (optionally boosted by predictions)
-        boosted_metrics = self._apply_prediction_boost(lane_metrics, predictions)
-        scores = self._scorer.compute(boosted_metrics, waiting_times)
+        boosted_metrics = self._apply_prediction_boost(own_lane_metrics, predictions)
+        scores = self._scorer.compute(boosted_metrics, own_waiting_times)
 
         if not scores:
             return []
@@ -127,10 +141,27 @@ class DecisionController:
 
         commands: List[SignalCommand] = []
 
-        # Only change if current active green is different or expired
-        if active_green != winner.lane_id or current_statuses.get(winner.lane_id, None) and \
-                current_statuses[winner.lane_id].state != SignalState.GREEN:
+        # Only change signal if the winner is different from the current green,
+        # or if the current green has already expired (state is no longer GREEN).
+        current_green_state = (
+            current_statuses[winner.lane_id].state
+            if winner.lane_id in current_statuses
+            else None
+        )
+        should_switch = (
+            active_green != winner.lane_id
+            or current_green_state != SignalState.GREEN
+        )
+
+        if should_switch:
             self._signal_ctrl.set_lane_green(winner.lane_id, adjusted_duration)
+            logger.info(
+                f"[{self.junction_id}] → GREEN: {winner.lane_id} "
+                f"(score={winner.score:.4f}, wait={winner.waiting_time_seconds:.1f}s) "
+                f"for {adjusted_duration:.1f}s | "
+                f"Displaced: {active_green or 'none'} | "
+                f"cycle={self._cycle_counter}"
+            )
 
             reasoning = (
                 f"Winner: {winner.lane_id} | score={winner.score:.4f} | "

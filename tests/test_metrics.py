@@ -117,14 +117,19 @@ class TestFlowStateClassification:
 class TestLaneAnalyzerIntegration:
     """Integration test: LaneAnalyzer with ROIManager + SpeedEstimator."""
 
+    # Use a fixed test ROI so tests don't break when config ROIs change for different videos
+    TEST_ROI = {
+        "lane_1": {"polygon": [(50, 400), (350, 400), (350, 680), (50, 680)], "direction": "north", "pixel_per_meter": 8.0},
+        "lane_2": {"polygon": [(400, 400), (700, 400), (700, 680), (400, 680)], "direction": "south", "pixel_per_meter": 8.0},
+    }
+
     def test_analyze_produces_frame_metrics(self):
-        roi = ROIManager()  # uses config defaults
+        roi = ROIManager(roi_definitions=self.TEST_ROI)
         speed_est = SpeedEstimator()
         analyzer = LaneAnalyzer(roi, speed_est)
 
-        # Create a vehicle inside lane_1's polygon
-        lm1_poly = [(50, 400), (350, 400), (350, 680), (50, 680)]
-        cx, cy = 200, 540   # definitely inside lane_1
+        # Create a vehicle inside lane_1's test polygon
+        cx, cy = 200, 540   # definitely inside test lane_1
 
         obj = make_tracked_obj(1, cx=cx, cy=cy)
         speed_map = speed_est.update([obj])
@@ -137,7 +142,7 @@ class TestLaneAnalyzerIntegration:
         assert total >= 1
 
     def test_emergency_vehicle_flagged(self):
-        roi = ROIManager()
+        roi = ROIManager(roi_definitions=self.TEST_ROI)
         speed_est = SpeedEstimator()
         analyzer = LaneAnalyzer(roi, speed_est)
 

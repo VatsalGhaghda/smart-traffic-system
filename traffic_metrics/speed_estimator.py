@@ -126,4 +126,9 @@ class SpeedEstimator:
         speed_kmh = avg_mps * 3.6
 
         # Sanity clamp: realistic max 200 km/h for any road vehicle
+        if speed_kmh > 150.0:
+            logger.debug(
+                f"SpeedEstimator: track {track_id} raw speed={speed_kmh:.1f} km/h "
+                f"(ppm={ppm:.2f}) exceeds 150 km/h \u2014 check pixel_per_meter calibration."
+            )
         return min(speed_kmh, 200.0)

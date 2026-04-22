@@ -99,7 +99,7 @@ class LaneAnalyzer:
             occupancy = vehicle_area / max(lane_area, 1.0)
             occupancy = min(occupancy, 1.0)
 
-            flow_state = self._classify_flow_state(count, avg_speed)
+            flow_state = self._classify_flow_state(count, avg_speed, occupancy)
 
             lane_metrics[lane_id] = LaneMetrics(
                 lane_id=lane_id,
@@ -125,23 +125,58 @@ class LaneAnalyzer:
     # ── Internal ──────────────────────────────────────────────────────
 
     @staticmethod
-    def _classify_flow_state(vehicle_count: int, avg_speed_kmh: float) -> FlowState:
+    def _classify_flow_state(
+        vehicle_count: int,
+        avg_speed_kmh: float,
+        occupancy_ratio: float = 0.0,
+    ) -> FlowState:
         """
         Classify lane traffic flow state based on vehicle count and speed.
 
-        Thresholds (configurable in config.FLOW_STATE_THRESHOLDS):
-            FREE:      count ≤ 4  AND speed > 40 km/h
-            MODERATE:  count ≤ 10 AND speed > 20 km/h
-            CONGESTED: otherwise
-        """
-        thresholds = config.FLOW_STATE_THRESHOLDS
+        Thresholds are configured in config.FLOW_STATE_THRESHOLDS and are
+        calibrated for CCTV junction-approach footage (low speeds expected).
 
-        if (vehicle_count <= thresholds["FREE"]["max_vehicles"] and
-                avg_speed_kmh >= thresholds["FREE"]["min_speed_kmh"]):
+        Special cases:
+          - 0 vehicles → always FREE (no data to classify as congested).
+          - avg_speed == 0.0 (no centroid history yet) → fall back to
+            occupancy-based classification when FLOW_USE_OCCUPANCY_FALLBACK
+            is True, avoiding the false-CONGESTED bias on newly detected tracks.
+        """
+        # Empty lane: nothing to congest.
+        if vehicle_count == 0:
             return FlowState.FREE
 
-        if (vehicle_count <= thresholds["MODERATE"]["max_vehicles"] and
-                avg_speed_kmh >= thresholds["MODERATE"]["min_speed_kmh"]):
-            return FlowState.MODERATE
+        thresholds = config.FLOW_STATE_THRESHOLDS
 
+        # Speed-based classification (primary path).
+        if avg_speed_kmh > 0.0:
+            if (vehicle_count <= thresholds["FREE"]["max_vehicles"] and
+                    avg_speed_kmh >= thresholds["FREE"]["min_speed_kmh"]):
+                return FlowState.FREE
+
+            if (vehicle_count <= thresholds["MODERATE"]["max_vehicles"] and
+                    avg_speed_kmh >= thresholds["MODERATE"]["min_speed_kmh"]):
+                return FlowState.MODERATE
+
+            return FlowState.CONGESTED
+
+        # avg_speed == 0 → no centroid history yet for these vehicles.
+        # Use occupancy ratio as a proxy to avoid defaulting everything to CONGESTED.
+        use_fallback = getattr(config, "FLOW_USE_OCCUPANCY_FALLBACK", True)
+        if use_fallback:
+            free_thresh = getattr(config, "FLOW_OCCUPANCY_FREE_THRESHOLD", 0.05)
+            mod_thresh  = getattr(config, "FLOW_OCCUPANCY_MODERATE_THRESHOLD", 0.20)
+            logger.debug(
+                f"Flow state: speed=0 fallback \u2192 occupancy={occupancy_ratio:.3f} "
+                f"(count={vehicle_count})"
+            )
+            if occupancy_ratio < free_thresh:
+                return FlowState.FREE
+            if occupancy_ratio < mod_thresh:
+                return FlowState.MODERATE
+            return FlowState.CONGESTED
+
+        # Fallback disabled: apply count-only classification when speed is 0.
+        if vehicle_count <= thresholds["FREE"]["max_vehicles"]:
+            return FlowState.MODERATE   # low count but no speed data → moderate
         return FlowState.CONGESTED

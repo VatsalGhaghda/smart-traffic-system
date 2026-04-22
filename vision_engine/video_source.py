@@ -135,12 +135,20 @@ class VideoSource:
             self._frame_index += 1
 
     def read_single_frame(self) -> Optional[FrameData]:
-        """Read exactly one frame (useful for testing)."""
+        """Read exactly one frame. Loops back to start if loop=True and stream ends."""
         if self._cap is None:
             self.open()
         ret, frame = self._cap.read()
         if not ret:
-            return None
+            if self.loop:
+                logger.info("VideoSource: looping back to start (read_single_frame).")
+                self._cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                self._frame_index = 0
+                ret, frame = self._cap.read()
+                if not ret:
+                    return None
+            else:
+                return None
         if self.resize:
             frame = cv2.resize(frame, self.resize)
         h, w = frame.shape[:2]

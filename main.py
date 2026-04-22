@@ -31,6 +31,7 @@ from traffic_metrics.metrics_stream import MetricsStream
 from prediction_engine.history_buffer import HistoryBuffer
 from prediction_engine.traffic_predictor import TrafficPredictor
 from coordination_engine.network_coordinator import NetworkCoordinator
+from simulation.engine import SimulationEngine
 
 
 # ─────────────────────────────────────────────
@@ -65,6 +66,7 @@ def run_headless(source: str) -> None:
     coordinator   = NetworkCoordinator()
     detector      = VehicleDetector()
     tracker       = VehicleTracker()
+    sim_engine    = SimulationEngine()
 
     frame_count = 0
     with VideoSource(source=source, loop=False) as vs:
@@ -101,9 +103,9 @@ def run_headless(source: str) -> None:
 
             # ── Output ────────────────────────────────────────────
             elapsed_ms = (time.perf_counter() - t0) * 1000
-            output = frame_metrics.to_dict()
-            output["processing_ms"] = round(elapsed_ms, 1)
-            output["predictions"] = {
+            real_output = frame_metrics.to_dict()
+            real_output["processing_ms"] = round(elapsed_ms, 1)
+            real_output["predictions"] = {
                 lid: pred.to_dict() for lid, pred in predictions.items()
             }
 
@@ -116,9 +118,19 @@ def run_headless(source: str) -> None:
                         "state": status.state.value,
                         "remaining_s": round(status.time_remaining_seconds, 1),
                     }
-            output["signals"] = all_signals
+            real_output["signals"] = all_signals
 
-            print(json.dumps(output), flush=True)
+            sim_frame, sim_metrics, sim_signal_statuses = sim_engine.step()
+            simulation_output = {
+                "metrics": sim_metrics,
+                "signals": sim_signal_statuses,
+                "frame_shape": list(sim_frame.shape),
+            }
+
+            print(json.dumps({
+                "real": real_output,
+                "simulation": simulation_output,
+            }), flush=True)
 
             frame_count += 1
             if frame_count % 100 == 0:

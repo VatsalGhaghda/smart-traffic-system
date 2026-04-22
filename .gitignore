@@ -4,6 +4,7 @@ __pycache__/
 *$py.class
 *.so
 .Python
+.venv/
 env/
 venv/
 ENV/
@@ -22,6 +23,9 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+.mypy_cache/
+.ruff_cache/
+.cache/
 
 # Project specific
 *.pt
@@ -30,6 +34,8 @@ wheels/
 *.weights
 yolov8n.pt
 logs/
+*.log
+*.jsonl
 data/
 models/
 
@@ -45,8 +51,24 @@ models/
 .pytest_cache/
 htmlcov/
 .coverage
+.coverage.*
 .tox/
 
 # Environment
 .env
 .env.local
+.env.*
+
+# Streamlit
+.streamlit/secrets.toml
+
+# OS / temp files
+Thumbs.db
+desktop.ini
+*.tmp
+*.temp
+
+# .md Files
+walkthrough.md
+implementation_plan.md
+task.md

@@ -96,38 +96,60 @@ class ROIManager:
 
     # ── Annotation ───────────────────────────────────────────────────
 
+    # Signal-state aware colors (BGR)
+    SIGNAL_STATE_COLORS = {
+        "GREEN":  (0, 220, 0),
+        "YELLOW": (0, 220, 220),
+        "RED":    (0, 0, 220),
+    }
+
     def draw_lanes(
         self,
         frame: np.ndarray,
         active_lane: Optional[str] = None,
         alpha: float = 0.25,
+        signal_statuses: Optional[Dict] = None,
     ) -> np.ndarray:
         """
         Draw all lane polygons on `frame` as semi-transparent overlays.
+        Each lane is blended individually to avoid the alpha-scoping bug.
 
         Args:
             frame: BGR image.
-            active_lane: if set, this lane gets a brighter fill (GREEN signal).
-            alpha: transparency factor for fill (0 = invisible, 1 = opaque).
+            active_lane: if set, this lane gets a brighter fill.
+            alpha: base transparency factor for fill (0 = invisible, 1 = opaque).
+            signal_statuses: optional dict of {lane_id: SignalStatus} to color-code lanes.
         Returns:
             Annotated frame (BGR).
         """
-        overlay = frame.copy()
+        result = frame.copy()
 
         for lane_id, poly in self._polygons.items():
-            color = LANE_OVERLAY_COLORS.get(lane_id, DEFAULT_OVERLAY_COLOR)
+            # Determine color: use signal state if available, else default color
+            if signal_statuses and lane_id in signal_statuses:
+                state_val = signal_statuses[lane_id].state.value  # "GREEN"/"YELLOW"/"RED"
+                color = self.SIGNAL_STATE_COLORS.get(state_val, DEFAULT_OVERLAY_COLOR)
+            else:
+                color = LANE_OVERLAY_COLORS.get(lane_id, DEFAULT_OVERLAY_COLOR)
+
             is_active = (lane_id == active_lane)
-            fill_alpha = min(0.5, alpha * 2) if is_active else alpha
+            fill_alpha = min(0.45, alpha * 1.8) if is_active else alpha
 
-            cv2.fillPoly(overlay, [poly], color)
+            # Draw filled polygon on a per-lane overlay to fix the alpha bug
+            lane_overlay = result.copy()
+            cv2.fillPoly(lane_overlay, [poly], color)
+            result = cv2.addWeighted(lane_overlay, fill_alpha, result, 1 - fill_alpha, 0)
 
-        blended = cv2.addWeighted(overlay, fill_alpha, frame, 1 - fill_alpha, 0)
-
-        # Draw solid border + label on the blended result
+        # Draw solid borders + labels on the final blended result
         for lane_id, poly in self._polygons.items():
-            color = LANE_OVERLAY_COLORS.get(lane_id, DEFAULT_OVERLAY_COLOR)
-            thickness = 3 if lane_id == active_lane else 1
-            cv2.polylines(blended, [poly], isClosed=True, color=color, thickness=thickness)
+            if signal_statuses and lane_id in signal_statuses:
+                state_val = signal_statuses[lane_id].state.value
+                color = self.SIGNAL_STATE_COLORS.get(state_val, DEFAULT_OVERLAY_COLOR)
+            else:
+                color = LANE_OVERLAY_COLORS.get(lane_id, DEFAULT_OVERLAY_COLOR)
+
+            thickness = 3 if lane_id == active_lane else 2
+            cv2.polylines(result, [poly], isClosed=True, color=color, thickness=thickness)
 
             # Compute centroid for label
             M = cv2.moments(poly)
@@ -137,11 +159,20 @@ class ROIManager:
             else:
                 cx, cy = int(poly[0][0]), int(poly[0][1])
 
+            # Show lane name + signal state
             direction = self._directions.get(lane_id, "")
-            label = f"{lane_id} ({direction})"
+            if signal_statuses and lane_id in signal_statuses:
+                sig = signal_statuses[lane_id]
+                label = f"{lane_id} [{sig.state.value} {sig.time_remaining_seconds:.0f}s]"
+            else:
+                label = f"{lane_id} ({direction})"
+
+            # Draw text with dark background for readability
+            (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+            cv2.rectangle(result, (cx - 42, cy - th - 6), (cx - 42 + tw + 4, cy + 4), (0, 0, 0), -1)
             cv2.putText(
-                blended, label, (cx - 40, cy),
+                result, label, (cx - 40, cy),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA,
             )
 
-        return blended
+        return result

@@ -44,10 +44,49 @@ class NetworkCoordinator:
     # ── Init ─────────────────────────────────────────────────────────
 
     def _setup(self) -> None:
-        for jid, cfg in self._configs.items():
-            lane_ids = cfg["lanes"]
-            neighbors = cfg.get("neighbors", [])
-            offset = cfg.get("offset_seconds", 15.0)
+        # When COORDINATION_ENABLED is False, only build junction_A.
+        # This prevents the "unknown lane" crash when both junctions share
+        # a single camera feed with 4 lanes that don't cleanly split.
+        known_roi_lanes = set(config.LANE_ROI_DEFINITIONS.keys())
+
+        if not getattr(config, "COORDINATION_ENABLED", True):
+            logger.info(
+                "NetworkCoordinator: COORDINATION_ENABLED=False → "
+                "single-junction mode (junction_A only). "
+                "Set COORDINATION_ENABLED=True to enable multi-junction coordination."
+            )
+            # Only instantiate junction_A
+            configs_to_build = {
+                jid: cfg
+                for jid, cfg in self._configs.items()
+                if jid == "junction_A"
+            }
+        else:
+            configs_to_build = self._configs
+
+        for jid, cfg in configs_to_build.items():
+            raw_lane_ids = cfg["lanes"]
+            neighbors    = cfg.get("neighbors", [])
+            offset       = cfg.get("offset_seconds", 15.0)
+
+            # Validate: skip any lane not present in ROI definitions
+            lane_ids = []
+            for lid in raw_lane_ids:
+                if lid in known_roi_lanes:
+                    lane_ids.append(lid)
+                else:
+                    logger.warning(
+                        f"NetworkCoordinator: Junction '{jid}' references unknown "
+                        f"lane '{lid}' (not in LANE_ROI_DEFINITIONS). "
+                        f"Skipping this lane to prevent FSM errors."
+                    )
+
+            if not lane_ids:
+                logger.warning(
+                    f"NetworkCoordinator: Junction '{jid}' has no valid lanes "
+                    f"after validation — skipping junction entirely."
+                )
+                continue
 
             junction = Junction(
                 junction_id=jid,

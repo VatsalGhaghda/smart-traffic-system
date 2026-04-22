@@ -51,23 +51,81 @@ WEATHER_EMOJIS = {
 }
 
 
-def render_signal_badge_html(lane_id: str, status: SignalStatus) -> str:
-    """Return an HTML string for a colored signal badge."""
+def render_signal_badge_html(
+    lane_id: str,
+    status: SignalStatus,
+    lane_metric: Optional[object] = None,
+) -> str:
+    """Return an HTML string for a colored signal badge with vehicle count."""
     color = SIGNAL_COLORS.get(status.state, "#888888")
     time_str = f"{status.time_remaining_seconds:.0f}s"
+    count_str = ""
+    flow_str = ""
+    if lane_metric:
+        vehicle_count = _read_lane_metric_value(lane_metric, "vehicle_count", "active_vehicles")
+        flow_state = _read_lane_metric_value(lane_metric, "flow_state")
+        if vehicle_count is not None:
+            count_str = f'<div style="font-size:0.85em">🚗 {vehicle_count} vehicles</div>'
+        if flow_state is not None:
+            if isinstance(flow_state, str):
+                flow_state = getattr(FlowState, flow_state, FlowState.UNKNOWN)
+            emoji = FLOW_STATE_EMOJIS.get(flow_state, "⚪")
+            flow_str = f'<div style="font-size:0.75em">{emoji} {flow_state.value}</div>'
     return (
-        f'<div style="display:inline-block;padding:8px 16px;border-radius:8px;'
-        f'background:{color};color:#000;font-weight:bold;margin:4px;text-align:center;">'
-        f'<div style="font-size:1.1em">{lane_id}</div>'
-        f'<div style="font-size:0.85em">{status.state.value} · {time_str}</div>'
+        f'<div style="display:inline-block;padding:10px 18px;border-radius:10px;'
+        f'background:{color};color:#000;font-weight:bold;margin:4px;text-align:center;'
+        f'min-width:120px;box-shadow:0 2px 8px {color}44;">'
+        f'<div style="font-size:1.15em">{lane_id}</div>'
+        f'<div style="font-size:0.9em">{status.state.value} · {time_str}</div>'
+        f'{count_str}{flow_str}'
         f'</div>'
     )
 
 
-def render_all_signal_badges_html(statuses: Dict[str, SignalStatus]) -> str:
+def _read_lane_metric_value(lane_metric: object, *keys: str):
+    if isinstance(lane_metric, dict):
+        for key in keys:
+            if key in lane_metric:
+                return lane_metric[key]
+        return None
+
+    for key in keys:
+        if hasattr(lane_metric, key):
+            return getattr(lane_metric, key)
+    return None
+
+
+def render_all_signal_badges_html(
+    statuses: Dict[str, SignalStatus],
+    lane_metrics: Optional[Dict[str, LaneMetrics]] = None,
+) -> str:
     """Render all lane signal badges into one HTML block."""
-    badges = [render_signal_badge_html(lid, s) for lid, s in statuses.items()]
-    return '<div style="display:flex;flex-wrap:wrap;gap:4px;">' + "".join(badges) + "</div>"
+    lane_metrics = lane_metrics or {}
+    badges = [
+        render_signal_badge_html(lid, s, lane_metrics.get(lid))
+        for lid, s in statuses.items()
+    ]
+    return '<div style="display:flex;flex-wrap:wrap;gap:6px;">' + "".join(badges) + "</div>"
+
+
+def render_decision_history_html(decisions: list) -> str:
+    """Render a scrollable list of recent signal decisions."""
+    if not decisions:
+        return '<div class="decision-log">No decisions yet…</div>'
+    items = []
+    for i, entry in enumerate(reversed(decisions)):
+        bg = "#1a1a2e" if i % 2 == 0 else "#16162a"
+        items.append(
+            f'<div style="padding:6px 10px;background:{bg};border-radius:4px;'
+            f'margin-bottom:3px;font-size:0.80em;color:#a6e3a1;font-family:monospace;">'
+            f'{entry}</div>'
+        )
+    return (
+        '<div style="max-height:250px;overflow-y:auto;background:#181825;'
+        'border-left:3px solid #89b4fa;border-radius:6px;padding:8px;">'
+        + "".join(items)
+        + "</div>"
+    )
 
 
 # ─────────────────────────────────────────────

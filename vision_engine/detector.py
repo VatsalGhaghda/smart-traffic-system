@@ -8,6 +8,7 @@ Supports custom-model emergency vehicle class detection.
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 from typing import List, Dict, Optional
 from loguru import logger
@@ -55,6 +56,20 @@ class VehicleDetector:
 
     def _load_model(self) -> None:
         try:
+            import torch
+            # Use all available CPU threads for PyTorch inference.
+            # On the i5-12450HX (8 cores / 12 threads) this can give
+            # a significant speedup over the conservative default.
+            n_threads = getattr(config, "CPU_THREADS", 0)
+            if n_threads > 0:
+                torch.set_num_threads(n_threads)
+                cv2.setNumThreads(max(1, n_threads // 2))
+                logger.info(f"VehicleDetector: PyTorch threads={n_threads}, "
+                            f"OpenCV threads={max(1, n_threads // 2)}")
+            else:
+                # 0 = let PyTorch auto-select (uses all logical cores)
+                logger.info("VehicleDetector: using auto thread count")
+
             from ultralytics import YOLO
             self._model = YOLO(self.model_path)
             logger.info(f"YOLOv8 model loaded: {self.model_path}")
@@ -78,6 +93,7 @@ class VehicleDetector:
             source=frame,
             conf=self.conf_threshold,
             iou=self.iou_threshold,
+            imgsz=640,      # YOLO's native inference size — avoids upscaling 1280px frames
             verbose=False,
             device=self._device,
         )
@@ -135,7 +151,6 @@ class VehicleDetector:
         Draw bounding boxes and labels on a copy of the frame.
         Returns the annotated frame (BGR).
         """
-        import cv2
         annotated = frame.copy()
         CLASS_COLORS = {
             "car":         (0, 220, 0),
